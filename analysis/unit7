@@ -1,0 +1,83 @@
+# Unit 7 Analysis
+
+## Report A
+
+```sql
+SELECT s.song_id, s.title, COUNT(*) AS play_count
+FROM   plays p
+JOIN   songs s ON s.song_id = p.track_id
+WHERE  p.user_id = 1
+  AND  p.played_at >= '2025-01-01'
+  AND  p.played_at <  '2026-01-01'
+GROUP  BY s.song_id, s.title
+ORDER  BY play_count DESC, s.song_id ASC
+LIMIT  20;
+```
+
+This query is Report A. It returns listener 1's 20 most-played songs in 2025.
+
+- **`FROM plays JOIN songs`**: matches each play to its song, to get the title.
+- **`WHERE`**: keeps only `user_id = 1` and plays in 2025. The date range (`>= 2025-01-01` and `< 2026-01-01`) compares the raw column, so an index can be used.
+- **`GROUP BY` and `COUNT(*)`**: one row per song, with its number of plays.
+- **`ORDER BY`**: most plays first. Ties go to the lower `song_id`, so the order never changes.
+- **`LIMIT 20`**: keeps the top 20 of the 27 songs.
+
+### Results
+
+This query didn't need any fix to the SQL. We added the index to compare the processing speed.
+
+| | Buffers hit | Execution time |
+|---|---|---|
+| Before the index | 14,436 (the hash processed all the rows) | 3.49 ms |
+| After the index | 51 | 1.952 ms |
+
+## Report B
+
+```sql
+SELECT a.account_id, a.name,
+       ROUND(SUM(p.play_duration_seconds) / 60.0, 1) AS minutes
+FROM   accounts a
+JOIN   plays p ON p.user_id = a.account_id
+WHERE  DATE(p.played_at) BETWEEN '2025-12-01' AND '2025-12-31'
+GROUP  BY a.account_id, a.name
+ORDER  BY minutes DESC NULLS LAST, a.account_id ASC
+LIMIT  20;
+```
+
+The main issue in this query is that `DATE(p.played_at)` wraps the column in a function, so Postgres can't use an index on `played_at` for this filter.
+
+We removed the function and replaced it with a range on the raw column, so an index can be used.
+
+### Fixed
+
+```sql
+SELECT a.account_id, a.name,
+       ROUND(SUM(p.play_duration_seconds) / 60.0, 1) AS minutes
+FROM   accounts a
+JOIN   plays p ON p.user_id = a.account_id
+WHERE  p.played_at >= '2025-12-01'
+  AND  p.played_at <  '2026-01-01'
+GROUP  BY a.account_id, a.name
+ORDER  BY minutes DESC NULLS LAST, a.account_id ASC
+LIMIT  20;
+```
+
+### Results
+
+| | Execution time |
+|---|---|
+| Without the fix and without the index | 170 ms |
+| With the fix | 66.70 ms |
+
+## Report C (bonus)
+
+```sql
+SELECT p.played_at, s.title
+FROM   plays p
+JOIN   songs s ON s.song_id = p.track_id
+WHERE  p.user_id = 1
+ORDER  BY p.played_at DESC
+LIMIT  50;
+```
+
+This report does not need a new index, because the index created for Report A already holds all three columns it uses from `plays` (`user_id`, `played_at`, `track_id`).
